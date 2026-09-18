@@ -1175,6 +1175,11 @@ reconciliation, and a real answer for transfers).
 User asked about "more advanced insights, maybe powered by Apple Intelligence
 private cloud compute?"
 
+⚠️ **SUPERSEDED 2026-09-18 — PCC *is* available to us as of iOS 27.** The
+paragraph below was accurate for the framework as it stood in August; WWDC26
+changed it. See "iOS 27 / macOS 27 Golden Gate" below before acting on any of
+it. Kept for the reasoning, which still holds for non-Apple hosted models.
+
 ⚠️ **PCC isn't available to us.** The Foundation Models framework hands third-
 party apps the ~3B **on-device** model only (`SystemLanguageModel.default`) —
 there is no developer API for Private Cloud Compute. PCC backs Apple's *own*
@@ -1222,6 +1227,165 @@ which parses intent but doesn't compute balances.
   narrative earns its place.
 - **Effort:** the computed insights are ~1–2 days spread across several cards;
   the narrative layer is half a day on top.
+
+### 🍎 iOS 27 / macOS 27 Golden Gate — compatibility review + what it unlocks (2026-09-18)
+Apple shipped the 27 family on **2026-09-14**: iOS 27, iPadOS 27, macOS 27
+"Golden Gate", visionOS 27, watchOS 27, tvOS 27. Reviewed for (a) anything that
+threatens 1.2, which is queued for submission, and (b) what changes for 1.5.
+**Headline: nothing blocks 1.2, and the single biggest blocker on the 1.5
+wishlist just disappeared.**
+
+#### 1.2 is clear to ship
+Built with Xcode 26 / SDK 26, which still satisfies the current App Store
+requirement (Xcode 26 + the 26 SDKs, in force since 2026-04-28). Every reported
+27-era breaking change was checked against the actual source:
+- `actionSheet` (removed; `confirmationDialog` is the replacement) — **not
+  used.** The app already uses `confirmationDialog` in both places it needs one.
+- `ImageCreator` / Image Playground removal — **not used.**
+- SceneKit deprecation (RealityKit is the migration target) — **not used.**
+- Scene-manifest requirement — **satisfied.**
+  `INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES` on both configs.
+- Launch-screen requirement — **satisfied.**
+  `INFOPLIST_KEY_UILaunchScreen_Generation = YES`.
+- Liquid Glass becoming non-optional (the `UIDesignRequiresCompatibility`
+  opt-out is reportedly removed in Xcode 27) — **no exposure.** The flag was
+  never set, and redesign Phases 1–3 already adopted glass.
+- `@State` becoming a macro — documented as source-compatible with narrow
+  exceptions; nothing here looks like one, but it is recompile-and-see.
+- `FileDocument` → `ReadableDocument` / `WritableDocument` — **`ExportDocument`
+  still uses `FileDocument`.** This is a *deprecation for new code*, not a
+  removal: export/import keeps working, expect a warning under SDK 27. Migration
+  is 1.5 cleanup, not a blocker.
+
+⚠️ **Confidence note:** the removals/requirements above come from secondary
+developer write-ups, not Apple's release notes, which were not reachable at
+review time. The codebase verdicts are first-hand and hold regardless — the app
+doesn't use the removed APIs either way — but re-read Apple's own iOS 27 release
+notes before the SDK-27 migration rather than trusting this list.
+
+**Deadline to diarise:** apps uploaded from **April 2027** must be built with
+the **27 SDKs** (iOS/iPadOS/tvOS/visionOS/watchOS — macOS is not on the list).
+Apple has named the month but not the day, so re-check before planning around a
+date. 1.5 should be an SDK-27 build regardless: it clears the deadline and is
+the price of admission for everything below.
+
+#### 🔓 The correction that matters: Private Cloud Compute is now ours to call
+**This supersedes the ⚠️ in "Advanced insights (2026-08-06)"**, which concluded
+that PCC was Apple-only and that the only alternative was our own server —
+rejected, correctly, because it would put financial data off-device and
+contradict the privacy pitch. True of the framework as it stood. WWDC26 changed
+it. The Foundation Models framework is now **one Swift API across the on-device
+model, PCC, and third-party models**:
+
+- **`PrivateCloudComputeLanguageModel()`** — frontier-class server model,
+  **32K context** (vs. 4–8K on-device), with **reasoning** (`.light` /
+  `.moderate` / `.deep` via `ContextOptions`). Swapping it in is a
+  one-argument change to `LanguageModelSession`; `@Generable` and `Tool` behave
+  identically. **`IntelligenceService` is already exactly the right shape to
+  absorb this** — one enum, every model call behind one availability gate.
+- **Free**, no API keys, no auth to manage — it rides the OS and iCloud. Apps
+  under 2M downloads apply for the entitlement on the developer site.
+- **Per-user daily quota**, surfaced via `model.quotaUsage`
+  (`.isApproachingLimit`, `.isLimitReached`, `limitIncreaseSuggestion`); users
+  can raise it with iCloud+. Apple's guidance: persistent, actionable UI — not
+  alerts.
+- **No image input on PCC** (the on-device model gained vision, PCC did not).
+  Relevant below: receipt capture and deep reasoning want *different* models.
+
+🔒 **The privacy story survives, but the copy does not.** PCC is end-to-end
+encrypted, prompts are not stored, data is used only for that request, and the
+guarantee is independently verifiable — so PCC does **not** carry the
+positioning cost that killed "our own server + hosted LLM". It nevertheless
+means data leaves the device on those calls. The Settings blurb, the App Store
+privacy answers, and the featuring-nomination language all currently say
+on-device/nothing-leaves-your-phone. **Rewording them is a deliverable of 1.5,
+not an afterthought** — shipping PCC while the UI still claims pure on-device
+processing would be the kind of inaccuracy that costs more than the feature
+earns. Keep a user-facing switch: PCC depth should be declinable.
+
+**And the guardrail that blocked 5b/5d was specifically addressed.** The
+on-device model was rebuilt with better reasoning and tool calling, and iOS 27
+ships **refined guardrails with reduced false positives.** The *only* reason
+Insights prose is deterministic today is that the guardrail kept refusing budget
+content as "sensitive" even on anonymised percentages. That is precisely the
+failure Apple claims to have fixed — **but this is the one claim to verify
+before designing around it.** First task of 1.5: re-run the 5b prompts that used
+to get refused, on-device under 27 and again on PCC, and **record the refusal
+rate** before committing to a narrative layer. If it still refuses, the
+arithmetic-first plan below is unaffected; only the prose garnish is lost.
+
+#### Also newly available, and relevant
+- **Evaluations framework** — quantifies quality across prompt changes. The
+  roadmap already wanted this ("adopt to verify the parser/insights across
+  inputs"); it is now the natural home for the guardrail measurement above and
+  the regression net for Tell Ledger's parser.
+- **Dynamic Profiles** (`DynamicProfile`) — swap model/tools/instructions/
+  reasoning mid-session while preserving history. Previously flagged as "handy
+  for 5d"; it is the mechanism for one conversation that extracts on-device and
+  escalates to PCC for analysis.
+- **Vision + `OCRTool` + `BarcodeReaderTool`** on-device — **5e receipt capture
+  was deferred to 2.0 explicitly waiting for "multimodal tooling a few months
+  after WWDC26". It has landed.** Not proposed for 1.5 (scope), but the stated
+  reason for deferral is now gone and should be re-evaluated for 1.6/2.0.
+- **Spotlight search tool** — fully local RAG over the Spotlight index.
+- **App Intents 2.0 / the new Siri.** SiriKit is deprecated; App Intents is the
+  only way Siri acts in an app. **Ledger is well placed** — three intents plus
+  an `AppShortcutsProvider`, no SiriKit anywhere. The gap is that it exposes
+  **no `AppEntity`**, so entity schemas, the Spotlight semantic index and the
+  View Annotations API can't see transactions or months. Also new: an **App
+  Intents Testing framework** that validates through real system pathways.
+
+#### 1.5 shape (user's call, 2026-09-18): polish + stability, with Insights and Tell Ledger as the story
+Sequencing deliberately puts the un-glamorous half first, because it is what
+makes the rest safe to build — and because the arithmetic works on every device
+while everything model-backed degrades.
+
+1. **Stability foundation (ship-blocking, do first).** The "Reliability
+   foundation" item from the 1.5 candidates: automated coverage for sync
+   reconciliation, imports, recurring rules, month close/reopen and money
+   calculations. Plus the **post-1.2 recurring-plumbing simplification** already
+   logged (hold `endKey` as draft state; one `RuleDurationFields` view), which
+   was explicitly gated on "after 1.2 ships and the behaviour is confirmed on
+   device" — that gate opens the moment 1.2 is out. Plus the SDK-27 migration
+   and the `FileDocument` deprecation.
+2. **Insights: arithmetic first.** Build the computed insights from the Aug 6
+   list — trends vs. rolling 3-month average, fixed-vs-discretionary via
+   `recurringRuleID`, by-card via `cardID`, biggest movers, anomalies, streaks,
+   end-of-month forecast. **No model involved.** This is most of the value, it
+   works on every device including non-Apple-Intelligence hardware, and it is
+   unit-testable. 🔒 **The model NEVER does arithmetic** — unchanged, and now
+   more important, not less, because a 32K reasoning model is *more* persuasive
+   when wrong.
+3. **Insights: narrative garnish, three-tier.** Computed facts (always) →
+   on-device phrasing (Apple Intelligence devices) → PCC synthesis across
+   several facts with `.moderate`/`.deep` reasoning (entitled, online, in
+   quota). Every tier must be fully useful with the tier above absent. Gate on
+   the guardrail measurement from step 0.
+4. **Tell Ledger: from parser to conversation.** The rebuilt on-device model
+   should improve extraction for free — measure it with the Evaluations
+   framework before changing prompts. The real unlock is **5d, ask-your-data
+   Q&A**, deferred since 1.0 *specifically* because the on-device guardrail
+   blocked free-form financial answers and PCC wasn't callable. Both conditions
+   just changed. 32K context holds a month — or a year — of transactions;
+   `Tool` calls keep answers grounded in Swift-computed figures rather than the
+   model reading numbers off a prompt. Dynamic Profiles let one command bar
+   extract locally and escalate to PCC only when asked something analytical.
+5. **Only if 1–4 land comfortably:** `AppEntity` for transactions/months, so the
+   new Siri can reference and act on them. This is the "agentic workflows"
+   story and it compounds with 5d, but it is a separate surface with its own
+   review risk — do not let it eat the release.
+
+**Explicitly not in 1.5:** receipt capture (5e), CloudKit sharing, purchase-type
+tags (5c) as stored taxonomy. The 3-D visionOS charts / featuring-nomination
+angle stays attached to whichever release carries the visionOS showcase — note
+that a "major Insights upgrade" and "3-D Insights on visionOS" are natural
+partners if the schedule allows, but polish-and-stability is the stated goal and
+Vision Pro is still the least-verified platform.
+
+**Lead-time item — do this early:** the **PCC entitlement is an application**,
+not a switch. Apply as soon as 1.2 is submitted, so approval isn't the thing
+holding up a finished 1.5. Nothing else in the plan depends on Apple's response,
+and steps 1–2 are unaffected if it never arrives.
 
 ### v1.5 — advanced features
 After the platforms are out, pull a focused few from the sections below
