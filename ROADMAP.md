@@ -1335,6 +1335,74 @@ arithmetic-first plan below is unaffected; only the prose garnish is lost.
   View Annotations API can't see transactions or months. Also new: an **App
   Intents Testing framework** that validates through real system pathways.
 
+#### Dividing the work: on-device carries the product, PCC is the deeper lever
+**User's steer (2026-09-18):** *"I do want to mainly focus on the on-device
+stuff"* — PCC is the deeper lever for something like "advanced insights", not
+the substrate. This matches what the constraints force anyway, so it is recorded
+as the architecture, not just a preference.
+
+**The dividing line is context size, not intelligence.** On-device holds
+**4–8K**; PCC holds **32K**. Insights questions split cleanly by *how much data
+the question must see at once*:
+- *"How did this month go?"* — needs ~10 computed figures. Fits on-device easily.
+- *"What changed about my spending this year?"* — needs hundreds of transactions
+  in one context. **Does not fit on-device at any level of prompt skill.**
+
+So the rule is **on-device handles one month; PCC handles many.** Rough sizing:
+a transaction rendered as text is ~15–20 tokens, so on-device holds on the order
+of 150 transactions after instructions and output — a month or two; PCC holds a
+year. ⚠️ **Estimate, not a measurement** — iOS 26.4 added `model.tokenCount(for:)`
+and `model.contextSize`, so measure the real prompt shapes before designing to a
+number.
+
+**On-device — the everyday product:**
+- **Narrative on `MonthInsight`.** The struct is already
+  `{ headline, observations[], suggestion }`; add `narrative: String?` and pass
+  in the *computed figures* so the model only phrases them. Ten numbers, not
+  transactions — it fits comfortably. **Degradation is free by construction:**
+  refusal, ineligible device, or model unavailable leaves the field nil and the
+  card renders exactly as it does today. No second code path to maintain.
+  Highest value per unit of work in the whole plan.
+- **Tell Ledger extraction improves for nothing** on the rebuilt model. Measure
+  with the Evaluations framework *before* editing prompts — the win may already
+  be banked.
+- **Receipt capture is on-device-exclusive.** The on-device model gained vision
+  and `OCRTool`; **PCC takes no image input.** Worth knowing the ceiling is not
+  where intuition puts it. (Still out of 1.5 on scope.)
+- **Better first-guess categorization.** `guessCategory` is currently a hardcoded
+  keyword list (`chipotle`, `ps5`, `doordash`…); the model generalizes past it,
+  with `CategoryMemory` still overriding. Small prompt, on-device indefinitely.
+
+**PCC — a small number of genuinely new features, not a smarter version of
+existing ones:**
+- **Year in Review.** Impossible on-device — needs the whole year in context.
+  Annual, user-initiated, and the shareable artifact the growth notes want.
+- **Month-close deep dive.** Fires on closing a month, `.deep` reasoning, for
+  cross-category synthesis: *"fixed costs rose while discretionary fell — you're
+  spending less by choice but committing more."* Connection-drawing, not maths.
+- **5d ask-your-data Q&A**, with `Tool` calls so the model *asks Swift* for
+  figures rather than reading them off a prompt and totalling them itself.
+
+**The quota is a non-issue if results are cached.** Store PCC output in the
+model, keyed by month plus a hash of its inputs. **A closed month never changes
+— compute its narrative once and keep it forever;** year-in-review is annual.
+That is one or two calls per user per month against a *daily* limit.
+
+Which relocates the risk: the failure mode is not exhausting quota, it is
+spending it somewhere recurring. **Never put PCC on the Tell Ledger add path.**
+Routing every transaction entry through the network to do what the on-device
+model already does well would be slower, offline-fragile, and would burn the
+budget reserved for the annual recap. Extraction is on-device's strength; keep
+it there.
+
+**Two rules that hold regardless:**
+1. 🔒 **The model never does arithmetic** — and this matters *more* with PCC, not
+   less: a 32K reasoning model writes a wrong number far more convincingly than
+   a 3B one does.
+2. **PCC stays declinable.** It is the tier that leaves the device, so it needs
+   a switch and honest Settings copy. Turning it off should cost depth, never
+   correctness.
+
 #### 1.5 shape (user's call, 2026-09-18): polish + stability, with Insights and Tell Ledger as the story
 Sequencing deliberately puts the un-glamorous half first, because it is what
 makes the rest safe to build — and because the arithmetic works on every device
@@ -1357,10 +1425,11 @@ while everything model-backed degrades.
    more important, not less, because a 32K reasoning model is *more* persuasive
    when wrong.
 3. **Insights: narrative garnish, three-tier.** Computed facts (always) →
-   on-device phrasing (Apple Intelligence devices) → PCC synthesis across
-   several facts with `.moderate`/`.deep` reasoning (entitled, online, in
-   quota). Every tier must be fully useful with the tier above absent. Gate on
-   the guardrail measurement from step 0.
+   on-device phrasing (Apple Intelligence devices) → PCC synthesis (entitled,
+   online, in quota). Every tier must be fully useful with the tier above
+   absent; per the split above, the on-device tier phrases one month's figures
+   and PCC is reserved for the cross-month work that cannot fit on-device. Gate
+   on the guardrail measurement from step 0.
 4. **Tell Ledger: from parser to conversation.** The rebuilt on-device model
    should improve extraction for free — measure it with the Evaluations
    framework before changing prompts. The real unlock is **5d, ask-your-data
