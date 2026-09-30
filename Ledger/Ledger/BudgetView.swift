@@ -58,6 +58,9 @@ struct BudgetView: View {
     @Query(sort: \PaymentCard.createdAt) private var cards: [PaymentCard]
 
     @AppStorage("showBucketUsage") private var showBucketUsage = true
+    /// Privacy toggle for the income figure. Persisted so the app reopens
+    /// with it still hidden — the point is not flashing it in public.
+    @AppStorage("hideIncome") private var hideIncome = false
     @AppStorage("hasCompletedOnboarding") private var hasOnboarded = false
     @AppStorage("hasRequestedReview") private var hasRequestedReview = false
 
@@ -469,12 +472,40 @@ struct BudgetView: View {
     private func incomeSection(_ month: MonthRecord) -> some View {
         Section {
             VStack(alignment: .leading, spacing: Spacing.sm) {
-                Text("Monthly Income")
-                    .font(Typography.mono(.caption2, weight: .semibold))
-                    .tracking(2)
-                    .foregroundStyle(DS.goldDim)
+                HStack {
+                    Text("Monthly Income")
+                        .font(Typography.mono(.caption2, weight: .semibold))
+                        .tracking(2)
+                        .foregroundStyle(DS.goldDim)
+                    Spacer()
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { hideIncome.toggle() }
+                    } label: {
+                        Image(systemName: hideIncome ? "eye.slash" : "eye")
+                            .font(.footnote)
+                            .foregroundStyle(DS.goldDim)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(hideIncome ? "Show income" : "Hide income")
+                }
                 MonthIncomeField(month: month)
                     .id(month.key)   // fresh draft when you switch months
+                    // Hidden: blurred and locked, so a stray tap can't open
+                    // the keyboard on a value you can't see. Tapping the
+                    // blur reveals it, same as the eye button.
+                    .blur(radius: hideIncome ? 12 : 0)
+                    .disabled(hideIncome)
+                    .overlay {
+                        if hideIncome {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    withAnimation(.easeInOut(duration: 0.2)) { hideIncome = false }
+                                }
+                        }
+                    }
+                    .accessibilityHidden(hideIncome)
                 Text(splitWords(month.split))
                     .font(Typography.mono(.footnote))
                     .foregroundStyle(DS.textMuted)
