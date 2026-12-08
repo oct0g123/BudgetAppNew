@@ -20,6 +20,10 @@ struct InsightsView: View {
     /// until the tab first appears, then animate to their real values.
     @State private var chartsAppeared = false
 
+    /// The one curve every entrance element rides, so the charts and the
+    /// budget bars start and land together.
+    private static let entrance = Animation.easeOut(duration: 0.8)
+
     /// Most recent 12 months that have any income or spend (one canonical
     /// record per key — a merge-pending duplicate must not skew the charts).
     private var recentMonths: [MonthRecord] {
@@ -67,6 +71,22 @@ struct InsightsView: View {
                         .padding(Spacing.xl)
                         .readableContentWidth()
                     }
+                    // Started here rather than on the NavigationStack: if the
+                    // store hadn't loaded when the tab first appeared, the
+                    // entrance fired over the empty state and the charts later
+                    // popped in un-animated. And the short wait lets the charts
+                    // lay out at zero first — flipping the flag in the same
+                    // update that inserts them leaves no starting frame, so
+                    // the bars could jump straight to their final height.
+                    .task {
+                        guard !chartsAppeared else { return }
+                        if reduceMotion {
+                            chartsAppeared = true      // no animation, straight to final values
+                            return
+                        }
+                        try? await Task.sleep(for: .milliseconds(50))
+                        withAnimation(Self.entrance) { chartsAppeared = true }
+                    }
                 }
             }
             .navigationTitle("Insights")
@@ -75,14 +95,6 @@ struct InsightsView: View {
             #endif
         }
         .tint(DS.gold)
-        .onAppear {
-            guard !chartsAppeared else { return }
-            if reduceMotion {
-                chartsAppeared = true      // no animation, straight to final values
-            } else {
-                withAnimation(.easeOut(duration: 0.8)) { chartsAppeared = true }
-            }
-        }
     }
 
     /// The trend charts compare months, so in a user's first month they are a
@@ -115,6 +127,7 @@ struct InsightsView: View {
 
     private func savingsRateChart(_ recent: [MonthRecord]) -> some View {
         let avg = avgSavingsRate(recent)
+        let peak = recent.map(\.savingsRate).max() ?? 0
         return Card {
             VStack(alignment: .leading, spacing: 14) {
                 SectionLabel("Savings Rate")
@@ -139,6 +152,7 @@ struct InsightsView: View {
                     }
                 }
                 .chartXAxis { monoAxisLabels() }
+                .chartYScale(domain: 0...Self.axisTop(peak))
                 .chartYAxis {
                     AxisMarks { _ in
                         AxisGridLine().foregroundStyle(DS.hairline)
@@ -150,6 +164,14 @@ struct InsightsView: View {
                 .frame(height: 180)
             }
         }
+    }
+
+    /// Top of a chart's y axis, fixed from the final data. Left automatic, the
+    /// axis was sized to the all-zero starting frame and re-scaled while the
+    /// bars grew, so gridlines and labels slid around under them. The
+    /// headroom keeps the tallest bar and the "avg" label off the top edge.
+    private static func axisTop(_ peak: Double) -> Double {
+        peak > 0 ? peak * 1.15 : 1
     }
 
     /// Shared mono styling for category-axis labels.
@@ -164,7 +186,9 @@ struct InsightsView: View {
     // MARK: Spend by category, stacked
 
     private func categorySpendChart(_ recent: [MonthRecord]) -> some View {
-        Card {
+        // Bars stack, so the tallest is a month's total across all buckets.
+        let peak = recent.map(\.totalSpent).max() ?? 0
+        return Card {
             VStack(alignment: .leading, spacing: 14) {
                 SectionLabel("Spending by Category")
                 Chart {
@@ -184,6 +208,7 @@ struct InsightsView: View {
                     BudgetCategory.wants.title: DS.wants
                 ])
                 .chartXAxis { monoAxisLabels() }
+                .chartYScale(domain: 0...Self.axisTop(peak))
                 .chartYAxis {
                     AxisMarks { _ in
                         AxisGridLine().foregroundStyle(DS.hairline)
@@ -205,11 +230,12 @@ struct InsightsView: View {
             VStack(alignment: .leading, spacing: Spacing.lg) {
                 SectionLabel("Budget vs Actual — \(MonthKey.displayName(month.key))")
                 ForEach(BudgetCategory.allCases) { category in
-                    // Feeding zero until appearance rides the bar's own spring
-                    // animation, so these fill in with the charts above.
+                    // Real figures from the first frame; only the fill grows,
+                    // on the same entrance curve as the charts above.
                     BudgetProgressBar(category: category,
-                                      spent: chartsAppeared ? month.spent(for: category) : 0,
-                                      budget: month.budget(for: category))
+                                      spent: month.spent(for: category),
+                                      budget: month.budget(for: category),
+                                      fillProgress: chartsAppeared ? 1 : 0)
                 }
             }
         }
@@ -226,6 +252,10 @@ struct BudgetProgressBar: View {
     let category: BudgetCategory
     let spent: Double
     let budget: Double
+    /// Scales the fill alone, 0...1, for an entrance animation. The text
+    /// always shows the real figures — feeding a fake zero `spent` instead
+    /// flashed "$0 / $1,200 · 0% used" before the true numbers arrived.
+    var fillProgress: Double = 1
 
     private var rawFraction: Double { budget > 0 ? spent / budget : 0 }
     private var fraction: Double { min(rawFraction, 1) }
@@ -260,10 +290,13 @@ struct BudgetProgressBar: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(DS.surfaceHighStyle)   // material track on visionOS
                     Capsule().fill(alarmOver ? DS.over : DS.category(category))
-                        .frame(width: max(0, geo.size.width * fraction))
+                        .frame(width: max(0, geo.size.width * fraction * fillProgress))
                 }
             }
             .frame(height: 18)
+            // Keyed to the data, so it springs on a live change but stays out
+            // of the entrance: that changes only fillProgress, which then
+            // follows the caller's curve instead of being overridden here.
             .animation(.spring(duration: 0.5), value: fraction)
             HStack {
                 Text(statusText)
