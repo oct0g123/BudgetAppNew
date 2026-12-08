@@ -54,8 +54,12 @@ struct InsightsView: View {
                                 MonthSummaryInsightCard(month: month,
                                                         previousMonth: previousMonth(before: month))
                             }
-                            savingsRateChart(recent)
-                            categorySpendChart(recent)
+                            if hasHistory(recent) {
+                                savingsRateChart(recent)
+                                categorySpendChart(recent)
+                            } else {
+                                trendsPlaceholder
+                            }
                             if let month = currentMonth {
                                 budgetVsActualChart(month)
                             }
@@ -77,6 +81,23 @@ struct InsightsView: View {
                 chartsAppeared = true      // no animation, straight to final values
             } else {
                 withAnimation(.easeOut(duration: 0.8)) { chartsAppeared = true }
+            }
+        }
+    }
+
+    /// The trend charts compare months, so in a user's first month they are a
+    /// single empty bar. Show them once a past month has real spending in it.
+    private func hasHistory(_ recent: [MonthRecord]) -> Bool {
+        recent.contains { $0.key < MonthKey.current && $0.totalSpent > 0 }
+    }
+
+    private var trendsPlaceholder: some View {
+        Card {
+            VStack(alignment: .leading, spacing: Spacing.md) {
+                SectionLabel("Trends")
+                Text("Your savings rate and spending trends appear once you have a month behind you. Check back in \(MonthKey.monthName(MonthKey.offset(MonthKey.current, by: 1))).")
+                    .font(.subheadline)
+                    .foregroundStyle(DS.textMuted)
             }
         }
     }

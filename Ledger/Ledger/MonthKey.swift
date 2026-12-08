@@ -97,12 +97,20 @@ enum MonthKey {
         return (start, end, days, toMonthEnd)
     }
 
+    private static let fullMonthNames = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"]
+
     /// "May 2026" for display.
     static func displayName(_ key: String) -> String {
         guard let (y, m) = components(key) else { return key }
-        let names = ["January", "February", "March", "April", "May", "June",
-                     "July", "August", "September", "October", "November", "December"]
-        return "\(names[m - 1]) \(y)"
+        return "\(fullMonthNames[m - 1]) \(y)"
+    }
+
+    /// "May" — full month name, no year.
+    static func monthName(_ key: String) -> String {
+        guard let (_, m) = components(key) else { return key }
+        return fullMonthNames[m - 1]
     }
 
     /// "May" (no year) for compact display.

@@ -277,6 +277,9 @@ struct OnboardingView: View {
                     Text("Needs \(needsPct)% · Savings \(savingsPct)% · Wants \(wantsPct)%")
                         .font(Typography.mono(.footnote))
                         .foregroundStyle(DS.textMuted)
+                    Text("Want a different savings rate? You can set exact percentages for each bucket later in Settings.")
+                        .font(.caption)
+                        .foregroundStyle(DS.textMuted)
                 }
 
                 Button { finish() } label: {
